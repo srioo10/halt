@@ -27,6 +27,7 @@ struct Mind {
     int words, room; bool rewinds = true;                                   // can its memory simply drop its last words?
     Tokens seen;                                                            // what is in memory right now, sequence 0
     std::map<int, vector<uint8_t>> snaps;                                   // the part of memory that can't drop words, by how many tokens it had read
+    vector<int> stops;                                                      // places worth a snapshot because the next reads start there
     vector<float> next;                                                     // scores for the token after `seen`
     long read = 0;                                                          // tokens read so far, to see what a command costs
 
@@ -67,6 +68,12 @@ struct Mind {
         } else { n = 0; llama_memory_seq_rm(mem, 0, -1, -1); }
         seen.resize(n);
     }
+    // Put a copy of the memory aside, and get it back later without reading anything again.
+    struct Parked { Tokens seen; std::map<int, vector<uint8_t>> snaps; vector<float> next; bool there = false; } parked;
+    void park() { parked.there = (int) seen.size() * 2 < room; if (!parked.there) return; llama_memory_seq_rm(mem, FORKS, -1, -1); llama_memory_seq_cp(mem, 0, FORKS, -1, -1); parked.seen = seen; parked.snaps = snaps; parked.next = next; }
+    void unpark(bool last = false) {
+        if (!parked.there) return; llama_memory_seq_rm(mem, 0, -1, -1); llama_memory_seq_cp(mem, FORKS, 0, -1, -1); seen = parked.seen; snaps = parked.snaps; next = parked.next; if (last) { llama_memory_seq_rm(mem, FORKS, -1, -1); parked = {}; }
+    }
     vector<float> chances(const float * s, float temp) const {
         vector<float> p(s, s + words); float top = *std::max_element(p.begin(), p.end()); double sum = 0; for (auto & x : p) sum += x = std::exp((x - top) / temp); for (auto & x : p) x /= sum; return p;
     }
@@ -81,6 +88,7 @@ struct Mind {
         while (seen.size() < want.size()) {
             int a = seen.size(), z = std::min<int>(want.size(), a + BATCH);
             if (!rewinds) for (int i = a + GAP; i < z; i++) if (text(want[i - 1]).find('\n') != string::npos) { z = i; break; }                            // stop at a line start to take a snapshot
+            if (!rewinds) for (int i : stops) if (i > a && i < z) z = i;
             llama_batch_ext_clear(batch); for (int i = a; i < z; i++) put(0, i, want[i], i + 1 >= scored || i + 1 == (int) want.size()); go(); read += z - a;
             for (int i = std::max(a, scored - 1); i < z && i + 1 < (int) want.size(); i++) sum += logp(llama_get_logits_ith(ctx, i - a), want[i + 1]);
             if (z == (int) want.size()) { const float * s = llama_get_logits_ith(ctx, z - a - 1); next.assign(s, s + words); }
@@ -119,29 +127,39 @@ struct Halt {
         for (int i = 0; i < most; i++) { size_t had = now_.size(); string why = step(); if (show && now_.size() > had && !over()) { fputs(m.text(now_.back()).c_str(), stdout); fflush(stdout); } if (!why.empty()) return why; } return "that's " + std::to_string(most) + " tokens";
     }
 
-    struct Cause { int line; double drop; }; struct Why { vector<Cause> lines; double all = 0; int tries = 0; long read = 0; double s = 0; };
+    struct Cause { int line; double drop; }; struct Why { vector<Cause> lines; double all = 0; int tries = 0, first = -1; string instead; };
     Tokens without(const vector<Line> & ls, const vector<int> & gone, int upto) const {
         Tokens t; size_t g = 0; for (int i = 0; i < (int) ls.size() && ls[i].from < upto; i++) { if (g < gone.size() && gone[g] == i) { g++; continue; } t.insert(t.end(), now_.begin() + ls[i].from, now_.begin() + std::min(ls[i].to, upto)); } return t;
     }
     // Which lines it read made it write tokens [from, to)? Take lines out, read again, and see how much less likely the same words get.
     Why why(int from, int to) {
-        Why w; double t = now(); long r = m.read; auto ls = lines(); vector<int> all; Tokens target(now_.begin() + from, now_.begin() + to);
+        Why w; auto ls = lines(); vector<int> all; Tokens target(now_.begin() + from, now_.begin() + to);
         int opening = answer; while (opening > 0 && !m.special(now_[opening - 1])) opening--;                       // the chat format's own start of the answer isn't something it read
         for (int i = 0; i < (int) ls.size(); i++) { bool plain = ls[i].read && ls[i].to <= opening && !m.text(now_, ls[i].from, ls[i].to - 1).empty(); for (int k = ls[i].from; k < ls[i].to; k++) plain = plain && !m.special(now_[k]); if (plain) all.push_back(i); }
-        auto likely = [&](const vector<int> & gone) { Tokens x = without(ls, gone, from); int at = x.size(); x.insert(x.end(), target.begin(), target.end()); w.tries++; return m.be(x, at); };
-        double base = likely({}); if (!all.empty()) w.all = base - likely(all); std::map<int, double> drops;
-        std::function<void(vector<int>)> look = [&](vector<int> part) {                                  // cut into up to 6 parts, go into the ones that matter
-            int n = std::min<int>(6, part.size()); vector<std::pair<double, vector<int>>> cut; for (int i = 0; i < n; i++) cut.push_back({0, {part.begin() + part.size() * i / n, part.begin() + part.size() * (i + 1) / n}});
-            for (int i = n - 1; i >= 0; i--) { cut[i].first = base - likely(cut[i].second); if (cut[i].second.size() == 1) drops[cut[i].second[0]] = cut[i].first; }
-            std::sort(cut.begin(), cut.end(), [](auto & a, auto & b) { return a.first > b.first; });
-            for (int i = 0; i < n; i++) if (cut[i].second.size() > 1 && (i == 0 || (i == 1 && cut[i].first > cut[0].first / 2)) && cut[i].first > 0.5) look(cut[i].second);
+        auto likely = [&](const vector<int> & gone) { Tokens x = without(ls, gone, from); int at = x.size(); x.insert(x.end(), target.begin(), target.end()); w.tries++; if (!all.empty()) m.stops = {ls[all[0]].from, at}; double p = m.be(x, at); m.stops.clear(); return p; };
+        double base = likely({}); if (all.empty()) return w; m.park(); std::map<int, double> drops;
+        auto only = [&](const vector<int> & kept) { vector<int> gone; for (int l : all) if (!std::count(kept.begin(), kept.end(), l)) gone.push_back(l); return likely(gone); };
+        auto drop = [&](const vector<int> & gone) { m.unpark(); return base - likely(gone); };
+        auto parts = [](const vector<int> & v, int n) { vector<vector<int>> out; n = std::min<int>(n, v.size()); for (int i = 0; i < n; i++) out.push_back({v.begin() + v.size() * i / n, v.begin() + v.size() * (i + 1) / n}); return out; };
+        // Suspects are cheap to find: show it one part of the text at a time, and see which part alone makes the same words likely.
+        double none = only({}); w.all = base - none; vector<std::pair<double, vector<int>>> found; for (auto & part : parts(all, 6)) found.push_back({only(part), part});
+        auto by = [](auto & a, auto & b) { return a.first > b.first; }; std::sort(found.begin(), found.end(), by); vector<std::pair<double, int>> suspects;
+        for (size_t i = 0; i < found.size() && i < 2 && (i == 0 || found[i].first > found[0].first - 3); i++) for (int l : found[i].second) suspects.push_back({found[i].second.size() == 1 ? found[i].first : only({l}), l});
+        std::sort(suspects.begin(), suspects.end(), by); suspects.resize(std::min<size_t>(2, suspects.size()));
+        // The proof isn't: take a suspect out of the whole text and read what follows it again.
+        auto keep = [&](int l) { drops[l] = drop({l}); if (w.first < 0 || drops[l] > drops[w.first]) { w.first = l; w.instead = instead(l, from, 40); } };
+        for (auto & [_, l] : suspects) { keep(l); if (drops[l] > 0.6 * w.all) break; }                    // this line alone explains most of it
+        std::function<void(vector<int>)> look = [&](vector<int> part) {                                  // no suspect explains it: take out everything, part by part, and go into the parts that matter
+            vector<std::pair<double, vector<int>>> cut; for (auto & x : parts(part, 6)) { cut.push_back({drop(x), x}); if (x.size() == 1 && !drops.count(x[0])) keep(x[0]); }
+            std::sort(cut.begin(), cut.end(), by); for (size_t i = 0; i < cut.size(); i++) if (cut[i].second.size() > 1 && (i == 0 || (i == 1 && cut[i].first > cut[0].first / 2)) && cut[i].first > 0.5) look(cut[i].second);
         };
-        if (!all.empty()) look(all);
-        for (auto [l, d] : drops) w.lines.push_back({l, d}); std::sort(w.lines.begin(), w.lines.end(), [](auto & a, auto & b) { return a.drop > b.drop; }); w.read = m.read - r; w.s = now() - t; return w;
+        double best = -1e9; for (auto [_, d] : drops) best = std::max(best, d); if (w.all > 1 && best < std::min(w.all / 3, 3.0)) look(all);
+        m.unpark(true);
+        for (auto [l, d] : drops) w.lines.push_back({l, d}); std::sort(w.lines.begin(), w.lines.end(), [](auto & a, auto & b) { return a.drop > b.drop; }); return w;
     }
     // What it would write from token `from` if it had never read this line.
     string instead(int line, int from, int most) {
-        Tokens keep = now_, x = without(lines(), {line}, from); string out; int at = x.size(); for (int i = 0; i < most; i++) { m.be(x); x.push_back(pick(m.next.data(), 0, dice)); if (llama_vocab_is_eog(m.vocab, x.back())) break; } out = m.text(x, at); now_ = keep; return out;
+        Tokens x = without(lines(), {line}, from); string out; int at = x.size(); for (int i = 0; i < most; i++) { m.be(x); x.push_back(pick(m.next.data(), 0, dice)); if (llama_vocab_is_eog(m.vocab, x.back())) break; } out = m.text(x, at); return out;
     }
     // Play this moment n times. Returns what each future wrote.
     vector<string> futures(int n, float t, int most) {
@@ -164,6 +182,11 @@ struct Halt {
 
 static string flat(string s) { string o; for (char c : s) o += c == '\n' ? "\\n" : string(1, c); return o; }
 static string cut(const string & s, size_t n) { return s.size() <= n ? s : s.substr(0, n) + "..."; }
+// The engine rounds a little differently each time it reads in other pieces, so one digit is all that's certain.
+static string times(double logs) {
+    if (logs > std::log(1e6)) return "over a million times"; if (logs < std::log(1.5)) return "hardly"; double x = std::exp(logs), ten = std::pow(10, std::floor(std::log10(x))); x = std::round(x / ten) * ten;
+    string n = std::to_string((long) x); for (int i = (int) n.size() - 3; i > 0; i -= 3) n.insert(i, ","); return "about " + n + " times";
+}
 static const char * HELP =
     "run | c          go on until it ends or a breakpoint hits\ns [n]            step n tokens          n        to the end of the line\nback [n]         take back n tokens     p        what it might say next\nl [a b]          the text, by line\n"
     "b /text/         stop when it writes this               b unsure 0.4   stop when it hesitates\nset temp 0.8     how daring it is       set seed 7\ndel N | edit N text      change a line it read, its answer starts again\nsay text         put words in its mouth\n"
@@ -192,8 +215,8 @@ int main(int argc, char ** argv) {
             }
             else if (c == "why") {
                 auto ls = h.lines(); int a = ls.size(), z = 0; w >> a >> z; if (!z) z = a; if (a < 1 || z > (int) ls.size() || a > z || ls[a - 1].read) { puts("nothing it wrote there yet"); continue; } int from = ls[a - 1].from, to = ls[z - 1].to; if (llama_vocab_is_eog(h.m.vocab, h.now_[to - 1])) to--; if (to <= from) { puts("nothing it wrote there yet"); continue; }
-                printf("why did it write: %s\n", cut(flat(h.m.text(h.now_, from, to)), 160).c_str()); auto y = h.why(from, to); for (size_t i = 0; i < std::min<size_t>(3, y.lines.size()); i++) if (y.lines[i].drop > 0.5 || !i) { auto & L = ls[y.lines[i].line]; double x = std::exp(std::min(y.lines[i].drop, 40.0)); printf("  line %d: without it, %s%.3g times less likely | %s\n", y.lines[i].line + 1, y.lines[i].drop > 40 ? "over " : "", x, cut(flat(h.m.text(h.now_, L.from, L.to - 1)), 130).c_str()); }
-                if (!y.lines.empty()) printf("  without line %d it writes: %s\n", y.lines[0].line + 1, cut(flat(h.instead(y.lines[0].line, from, 40)), 160).c_str()); printf("  %d tries, %ld tokens read, %.1f s\n", y.tries, y.read, y.s); h.m.be(h.now_);
+                printf("why did it write: %s\n", cut(flat(h.m.text(h.now_, from, to)), 160).c_str()); double t0 = now(); long r0 = h.m.read; auto y = h.why(from, to); for (size_t i = 0; i < std::min<size_t>(3, y.lines.size()); i++) if (y.lines[i].drop > 0.5 || !i) { auto & L = ls[y.lines[i].line]; printf("  line %d: without it, %s less likely | %s\n", y.lines[i].line + 1, times(y.lines[i].drop).c_str(), cut(flat(h.m.text(h.now_, L.from, L.to - 1)), 130).c_str()); }
+                if (!y.lines.empty()) printf("  without line %d it writes: %s\n", y.lines[0].line + 1, cut(flat(y.instead), 160).c_str()); printf("  %d tries, %ld tokens read, %.1f s\n", y.tries, h.m.read - r0, now() - t0); h.m.be(h.now_);
             }
             else if (c == "futures") {
                 int n = 20; w >> n; n = std::clamp(n, 1, 1000); w.clear(); string r = rest(), pat; vector<float> at; if (!r.empty() && r[0] == '/') { size_t e = r.rfind('/'); if (e > 0) { pat = r.substr(1, e - 1); r = r.substr(e + 1); } } std::istringstream q(r); string word; while (q >> word) if (word != "at") at.push_back(std::stof(word)); if (at.empty()) at.push_back(h.temp > 0 ? h.temp : 1);

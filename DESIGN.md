@@ -26,8 +26,8 @@ number moves with the temperature.
 
 - **The core data is one list of tokens** and how many of them the model has in memory. Every command is a change to that list. What the model remembers follows from it and is never edited by hand.
 - **Going back** needs snapshots. In many new models (Qwen3.5 is one) part of the memory is a running summary that can't forget its last word. So halt saves that part at line starts and replays from the nearest one.
-- **`why` is an experiment, not a guess.** It takes lines out, reads the rest again, and measures how much less likely the same action gets. It halves the text to find the line fast, and then runs the model without that line to show what it
-  does instead. Attention maps are quicker but only show where the model looked.
+- **`why` is an experiment, not a guess.** First it shows the model one part of the text at a time to find suspects, which is quick. Then it takes each suspect out of the whole text, reads the rest again, and measures how much less likely the same
+  words get. Last, it lets the model write without that line, to show what it does instead. If no suspect explains it, it takes out everything, part by part. Attention maps are quicker but only show where the model looked.
 
 ## What exists already
 
