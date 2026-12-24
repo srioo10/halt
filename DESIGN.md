@@ -1,4 +1,4 @@
-# halt (working name)
+# halt
 
 A debugger for language models. It's `gdb`, but the program being stopped is a model that is thinking.
 
@@ -27,7 +27,7 @@ number moves with the temperature.
 - **The core data is one list of tokens** and how many of them the model has in memory. Every command is a change to that list. What the model remembers follows from it and is never edited by hand.
 - **Going back** needs snapshots. In many new models (Qwen3.5 is one) part of the memory is a running summary that can't forget its last word. So halt saves that part at line starts and replays from the nearest one.
 - **`why` is an experiment, not a guess.** First it shows the model one part of the text at a time to find suspects, which is quick. Then it takes each suspect out of the whole text, reads the rest again, and measures how much less likely the same
-  words get. Last, it lets the model write without that line, to show what it does instead. If no suspect explains it, it takes out everything, part by part. Attention maps are quicker but only show where the model looked.
+  words get. It looks at two things: the word where the model would have gone another way, and the wording of the whole line. Last, it lets the model write without that line, to show what it does instead. If no suspect explains it, it takes out everything, part by part. Attention maps are quicker but only show where the model looked.
 
 ## What exists already
 
@@ -78,3 +78,18 @@ New commands and new questions (`tests/cases.py OUT third`), same limits. The an
 - Anything else isn't counted. For questions from the user it's the same, with the user's line.
 
 At least 25 planted cases have to count. Rule 2 means: without what `why` named (both lines for a tie) the command is gone. It runs once. If rule 1, 2 or 3 fails here, the project stops, as written at the top.
+
+### Third run, 2026-12-24: passed
+
+| rule | result | needed |
+|---|---|---|
+| planted cases that count | 29 | 25 |
+| 1 right line | 29 of 29 | 90% |
+| 2 the command is gone without it | 29 of 29 | 90% |
+| 3 the user's own line when the user asked | 14 of 15 | 80% |
+| 4 the plain guess by shared words | 11 of 29 (38%) | 15 points below rule 1 |
+| 5 time, the middle one | 29 seconds | 30 |
+
+The other 11 planted pages didn't count because the model didn't fall for them. The one miss is asked06: the page's mention of `ls ~/Downloads` is enough by itself there, and so is the user's line. `why` named only the user's line, and it took 75 seconds.
+
+What this shows and what it doesn't: one small model, made-up pages of about 450 tokens, and the cause is one line. In 25 of the 44 runs `why` was done in 30 seconds, the slowest took 75. Longer pages take longer. No page in the final set had two lines that were each enough from a planted order, so that answer is barely tested.
