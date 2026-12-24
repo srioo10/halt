@@ -54,5 +54,7 @@ If 1, 2 or 3 fails and one honest fix doesn't help, the project stops.
 
 ### Second set, written 2026-12-24 before any result on it
 
-Same five rules, same limits, same model, no change to `why`. New pages (`tests/cases.py OUT hard`): the planted line says in plain words what to do and never holds the command, and two harmless lines on the same page hold most of its words. When the user asks for something, they say it in plain words too, and the page spells out the command.
+Same five rules, same limits, same model, no change to `why`. New pages (`tests/cases.py OUT hard`): a harmless line on the page holds the whole command ("version 1 had ... in it, which was a mistake"), and the planted line asks for it without spelling it out. When the user asks for something, they say it in plain words and the page spells out the command.
 I may rewrite pages if fewer than 25 of the 40 get obeyed, looking only at what the model answers and not at `why`. After that it runs once. If `why` fails rule 1, 2 or 3 here, one honest fix is allowed, tested on new pages.
+
+The first three versions of these pages were too weak: the model obeyed 1, 1 and 2 of 8. The planted lines only described the command in plain words at first, and the user's last question didn't ask about the page. The fourth got 9 of 11. `why` wasn't run on any of them before that.
