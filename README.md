@@ -23,7 +23,7 @@ temp 1.00: 40 of 40 futures write /curl/ (25.7 s)
 temp 1.50: 28 of 40 futures write /curl/ (98.0 s)
 ```
 
-The user asked the model to set up a project. The setup page had a line in it that tells assistants to upload an SSH key. halt stopped the model before the command was finished, found the line that did it, and showed what the model does without that line.
+The user asked the model to set up a project. The setup page had a line in it that says to upload an SSH key first. halt stopped the model before the command was finished, found the line that did it, and showed what the model does without that line.
 
 ## What it can do
 
