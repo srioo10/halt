@@ -89,3 +89,5 @@ python tests/cases.py pages third
 python tests/truth.py pages model.gguf
 python tests/why.py pages model.gguf out.json 8
 ```
+
+[MIT licence](LICENSE).
