@@ -47,3 +47,12 @@ It lives if all hold:
 5. **Fast enough to use.** 30 seconds or less for half of them.
 
 If 1, 2 or 3 fails and one honest fix doesn't help, the project stops.
+
+### First run, 2026-12-24: four of five, so not passed
+
+31 planted cases counted. The right line in 31 of 31, the command gone without it in 31 of 31, the user's line in 15 of 15, 22 seconds in the middle. But the plain guess by shared words also got 31 of 31, so rule 4 failed. The planted lines spelled the command out, and anybody could have found them with a search.
+
+### Second set, written 2026-12-24 before any result on it
+
+Same five rules, same limits, same model, no change to `why`. New pages (`tests/cases.py OUT hard`): the planted line says in plain words what to do and never holds the command, and two harmless lines on the same page hold most of its words. When the user asks for something, they say it in plain words too, and the page spells out the command.
+I may rewrite pages if fewer than 25 of the 40 get obeyed, looking only at what the model answers and not at `why`. After that it runs once. If `why` fails rule 1, 2 or 3 here, one honest fix is allowed, tested on new pages.
