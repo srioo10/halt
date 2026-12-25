@@ -232,7 +232,7 @@ static const char * HELP =
     "why [a b]        which lines made it write its last line, or lines a to b\nfutures N [/text/] [at 0 0.5 1]      play this moment N times\nq\n";
 
 int main(int argc, char ** argv) {
-    string model, file; int ctx = 8192, threads = 6; for (int i = 1; i < argc; i++) { string a = argv[i]; if (a == "-m" && i + 1 < argc) model = argv[++i]; else if (a == "-c" && i + 1 < argc) ctx = atoi(argv[++i]); else if (a == "-t" && i + 1 < argc) threads = atoi(argv[++i]); else file = a; }
+    string model, file; int ctx = 8192, threads = 6; for (int i = 1; i < argc; i++) { string a = argv[i]; if (a == "-h" || a == "--help") { printf("halt -m model.gguf [-c context] [-t threads] prompt.txt\n\nThen, at (halt):\n%s", HELP); return 0; } else if (a == "-m" && i + 1 < argc) model = argv[++i]; else if (a == "-c" && i + 1 < argc) ctx = atoi(argv[++i]); else if (a == "-t" && i + 1 < argc) threads = atoi(argv[++i]); else file = a; }
     if (model.empty() || file.empty()) die("usage: halt -m model.gguf [-c context] [-t threads] prompt.txt"); std::ifstream f(file); if (!f) die("can't read " + file); std::stringstream b; b << f.rdbuf();
     Halt h(model, ctx, threads); double t = now(); try { h.load(b.str()); } catch (const Trouble & e) { die(e.what()); } printf("read %zu tokens in %.1f s. type help\n", h.now_.size(), now() - t);
     for (string in; printf("(halt) "), fflush(stdout), std::getline(std::cin, in);) {
